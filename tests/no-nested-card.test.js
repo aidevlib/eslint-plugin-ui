@@ -14,6 +14,10 @@ test('no-nested-card (React JSX)', () => {
       `<DialogContent><div className="flex flex-col gap-3"><button className="rounded-md border bg-card shadow-sm">OK</button></div></DialogContent>`,
       // Top-level standalone Card
       `<main><Card>Hello</Card></main>`,
+      // Small fixed icon/logo box (size-10 = 40x40px) inside Card is NOT a nested card
+      `<Card><div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card"><img src="/logo.png" /></div></Card>`,
+      // Small fixed w-12 h-12 thumbnail box inside DialogContent is NOT a nested card
+      `<DialogContent><div className="w-12 h-12 rounded-md border bg-card shadow-sm"><img src="/a.png" /></div></DialogContent>`,
     ],
     invalid: [
       // Card inside Card

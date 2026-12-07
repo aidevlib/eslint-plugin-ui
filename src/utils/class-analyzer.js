@@ -727,6 +727,8 @@ export function isHandwrittenCardShell(tokens) {
   let hasRounded = false
   let hasShadow = false
   let hasCardBg = false
+  let fixedWidthPx = null
+  let fixedHeightPx = null
 
   for (const token of tokens) {
     const { modifiers, base: cls } = parseClassToken(token)
@@ -749,6 +751,26 @@ export function isHandwrittenCardShell(tokens) {
     } else if (CARD_BG_PATTERNS.some((re) => re.test(cls))) {
       hasCardBg = true
     }
+
+    const sizeMatch = cls.match(/^(size|w|h)-(.+)$/)
+    if (sizeMatch) {
+      const px = parseSpacingPx(sizeMatch[2])
+      if (px !== null) {
+        if (sizeMatch[1] === 'size') {
+          fixedWidthPx = px
+          fixedHeightPx = px
+        } else if (sizeMatch[1] === 'w') {
+          fixedWidthPx = px
+        } else {
+          fixedHeightPx = px
+        }
+      }
+    }
+  }
+
+  // Small fixed icon/logo/avatar frames (<= 56px x 56px, e.g. `size-10`) are not card shells.
+  if (fixedWidthPx !== null && fixedHeightPx !== null && fixedWidthPx <= 56 && fixedHeightPx <= 56) {
+    return false
   }
 
   return hasRounded && hasVisibleBorder(tokens) && (hasShadow || hasCardBg)

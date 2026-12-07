@@ -30,6 +30,14 @@ const SELECTION_VARIANT_MODIFIERS = [
 
 const FOCUS_MODIFIERS = new Set(['focus', 'focus-visible', 'focus-within'])
 
+function isFocusModifier(mod) {
+  return (
+    FOCUS_MODIFIERS.has(mod) ||
+    /^(?:group|peer)-focus(?:-visible|-within)?(?:\/[\w-]+)?$/.test(mod) ||
+    /^has-\[.*focus(?:-visible|-within)?.*\]$/.test(mod)
+  )
+}
+
 function isSelectionVariantModifier(mod) {
   return SELECTION_VARIANT_MODIFIERS.some((prefix) => mod === prefix || mod.startsWith(`${prefix}:`))
 }
@@ -59,7 +67,7 @@ function isPseudoBarToken(parsed) {
 }
 
 function isRestingSelectionRing(parsed) {
-  if (parsed.modifiers.some((m) => FOCUS_MODIFIERS.has(m))) return false
+  if (parsed.modifiers.some(isFocusModifier)) return false
   if (parsed.base === 'ring-0' || parsed.base === 'ring-none' || parsed.base === 'ring-transparent') {
     return false
   }

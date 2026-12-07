@@ -14,6 +14,10 @@ test('no-border-l-selection (React JSX)', () => {
       `<li aria-selected="false" className="border-l-2 border-transparent">Item</li>`,
       // Non-selected structural divider using border-l is allowed
       `<div className="border-l border-border pl-4">Sidebar note</div>`,
+      // Group/peer focus-visible rings on selected rows are keyboard focus styles, not resting selection borders
+      `<div role="treeitem" aria-selected={active} className="rounded-md bg-accent group-focus-visible/tree:ring-2">Node</div>`,
+      `<div role="row" data-active={active} className="group-focus-visible/grid:data-active:after:ring-2">Row</div>`,
+      `<button data-selected="true" className="peer-focus-visible:ring-2">Peer focus</button>`,
     ],
     invalid: [
       // aria-current with border-l-2

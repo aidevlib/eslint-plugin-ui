@@ -23,6 +23,8 @@ export interface AuditPageGeometryOptions {
   minBufferPx?: number
   /** Optional subset of rule IDs to evaluate. */
   rules?: AuditRuleId[]
+  /** Optional CSS selectors to exclude from clipped-focus-ring inspection. */
+  ignoreSelectors?: string[]
 }
 
 export interface FocusClipWatcherOptions {
@@ -30,6 +32,8 @@ export interface FocusClipWatcherOptions {
   root?: Document | Element
   /** Minimum clearance in px around focused controls. Default: 4 */
   minBufferPx?: number
+  /** Optional CSS selectors to exclude from clipped-focus-ring inspection. */
+  ignoreSelectors?: string[]
   /** Optional callback receiving each violation; defaults to `console.warn`. */
   onViolation?: (violation: AuditViolation) => void
 }

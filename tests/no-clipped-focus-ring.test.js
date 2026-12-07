@@ -60,6 +60,18 @@ test('no-clipped-focus-ring (React JSX: R1~R6 + custom options)', () => {
       {
         code: `const SAFE_SCROLL = "overflow-y-auto p-2"; const App = () => <div className={SAFE_SCROLL}><Input /></div>;`,
       },
+      // R5b exemption: composite InputGroup control delegating focus ring to outer host
+      {
+        code: `<Input data-slot="input-group-control" className="border-0 focus-visible:ring-0" />`,
+      },
+      // R5b exemption: inner input inside focus-within:ring-* host
+      {
+        code: `<div className="rounded-md border focus-within:ring-3"><Input className="border-0 focus-visible:ring-0" /></div>`,
+      },
+      // R5b exemption: inner input inside has-[:focus-visible]:ring-* host
+      {
+        code: `<div className="rounded-md border has-[[data-slot=ctrl]:focus-visible]:ring-3"><Textarea className="focus-visible:ring-0" /></div>`,
+      },
     ],
     invalid: [
       // R1: overflow-x-auto missing Y buffer

@@ -376,3 +376,58 @@ test('installFocusClipWatcher reports on focusin and cleans up on dispose()', ()
   doc.dispatch('focusin', { target: btn })
   assert.equal(caught.length, 1)
 })
+
+test('auditPageGeometry ignores separator handles, full-bleed canvases, and fold-overflowing edges', () => {
+  const { doc, body } = createMockDocument()
+
+  // 1. Resizable split-pane separator spanning 100% height of overflow-hidden layout
+  const layout = createMockElement({
+    id: 'split-layout',
+    rect: { top: 0, left: 0, right: 1440, bottom: 900, width: 1440, height: 900 },
+    style: { overflowX: 'hidden', overflowY: 'hidden' },
+  })
+  const separator = createMockElement({
+    tagName: 'DIV',
+    id: 'split-handle',
+    attrs: { role: 'separator', tabindex: '0' },
+    rect: { top: 0, left: 240, right: 246, bottom: 900, width: 6, height: 900 },
+  })
+  layout.appendChild(separator)
+
+  // 2. Full-bleed interactive flow canvas filling its stage 100%
+  const stage = createMockElement({
+    id: 'flow-stage',
+    rect: { top: 100, left: 300, right: 1100, bottom: 700, width: 800, height: 600 },
+    style: { overflowX: 'hidden', overflowY: 'hidden' },
+  })
+  const canvas = createMockElement({
+    tagName: 'DIV',
+    id: 'flow-canvas',
+    attrs: { tabindex: '0' },
+    rect: { top: 100, left: 300, right: 1100, bottom: 700, width: 800, height: 600 },
+  })
+  stage.appendChild(canvas)
+  layout.appendChild(stage)
+
+  // 3. Tall focusable grid extending 208px below scrollable container fold (not a clipped focus ring)
+  const scroller = createMockElement({
+    id: 'page-scroller',
+    rect: { top: 0, left: 0, right: 1000, bottom: 600, width: 1000, height: 600 },
+    style: { overflowX: 'auto', overflowY: 'auto' },
+    clientHeight: 600,
+    scrollHeight: 900,
+  })
+  const tallGrid = createMockElement({
+    tagName: 'DIV',
+    id: 'data-grid',
+    attrs: { role: 'treegrid', tabindex: '0' },
+    rect: { top: 100, left: 16, right: 984, bottom: 808, width: 968, height: 708 },
+  })
+  scroller.appendChild(tallGrid)
+  layout.appendChild(scroller)
+
+  body.appendChild(layout)
+
+  const violations = auditPageGeometry({ root: doc, minBufferPx: 4, rules: ['clipped-focus-ring'] })
+  assert.deepEqual(violations, [])
+})

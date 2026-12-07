@@ -50,6 +50,8 @@ export default [
   aidevlibUi.configs.recommended,
   {
     files: ['**/*.{jsx,tsx}'],
+    // 若仓内含 shadcn CLI 生成的底层原语目录（如 packages/ui/src/base/**），建议忽略以保留官方源码
+    ignores: ['**/ui/src/base/**'],
     rules: {
       // 按宿主组件库按需扩展组件白名单/黑盒清单（无需改插件源码）
       '@aidevlib/ui/no-clipped-focus-ring': [

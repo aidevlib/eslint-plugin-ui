@@ -23,6 +23,21 @@ export function auditPageGeometry(options) {
   const opts = options && typeof options === 'object' ? options : {}
   const minBufferPx = typeof opts.minBufferPx === 'number' ? opts.minBufferPx : 4
   const enabledRules = Array.isArray(opts.rules) ? new Set(opts.rules) : null
+  const ignoreSelectors = Array.isArray(opts.ignoreSelectors)
+    ? opts.ignoreSelectors.filter((s) => typeof s === 'string' && s.trim().length > 0)
+    : []
+
+  const matchesIgnored = (el) => {
+    if (!el || ignoreSelectors.length === 0 || typeof el.matches !== 'function') return false
+    for (const sel of ignoreSelectors) {
+      try {
+        if (el.matches(sel)) return true
+      } catch {
+        // Ignore invalid caller selectors gracefully
+      }
+    }
+    return false
+  }
 
   const root = opts.root || (typeof document !== 'undefined' ? document : null)
   if (!root) return []
@@ -90,10 +105,16 @@ export function auditPageGeometry(options) {
       'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]',
     )
 
+    const FORM_CONTROL_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'])
+
     for (const el of focusables) {
       if (el.disabled || (typeof el.getAttribute === 'function' && el.getAttribute('aria-disabled') === 'true')) {
         continue
       }
+      const elRole = typeof el.getAttribute === 'function' ? el.getAttribute('role') : null
+      // Resizable split-pane handles (`role="separator"`) intentionally span 100% of their host axis
+      if (elRole === 'separator') continue
+      if (matchesIgnored(el)) continue
       if (!isVisible(el)) continue
 
       const elRect = el.getBoundingClientRect()
@@ -131,11 +152,24 @@ export function auditPageGeometry(options) {
           const left = Math.round((elRect.left - clipLeft) * 10) / 10
           const right = Math.round((clipRight - elRect.right) * 10) / 10
 
+          // Ignore full-bleed interactive canvas/stage containers (e.g. BPMN/graph canvas with tabIndex=0)
+          const isFullBleedCanvas =
+            !FORM_CONTROL_TAGS.has(el.tagName) &&
+            elRect.width >= 200 &&
+            elRect.height >= 200 &&
+            Math.abs(top) <= 1 &&
+            Math.abs(bottom) <= 1 &&
+            Math.abs(left) <= 1 &&
+            Math.abs(right) <= 1
+          if (isFullBleedCanvas) break
+
+          // Only flag edges actually flush against the clip boundary (-2px..minBufferPx),
+          // avoiding false positives on tall elements extending past a scrollport fold (e.g. bottom: -208px).
           const clippedSides = []
-          if (isClippingOverflow(oy) && top < minBufferPx) clippedSides.push(`top(${top}px)`)
-          if (isClippingOverflow(oy) && bottom < minBufferPx) clippedSides.push(`bottom(${bottom}px)`)
-          if (isClippingOverflow(ox) && left < minBufferPx) clippedSides.push(`left(${left}px)`)
-          if (isClippingOverflow(ox) && right < minBufferPx) clippedSides.push(`right(${right}px)`)
+          if (isClippingOverflow(oy) && top >= -2 && top < minBufferPx) clippedSides.push(`top(${top}px)`)
+          if (isClippingOverflow(oy) && bottom >= -2 && bottom < minBufferPx) clippedSides.push(`bottom(${bottom}px)`)
+          if (isClippingOverflow(ox) && left >= -2 && left < minBufferPx) clippedSides.push(`left(${left}px)`)
+          if (isClippingOverflow(ox) && right >= -2 && right < minBufferPx) clippedSides.push(`right(${right}px)`)
 
           if (clippedSides.length > 0) {
             const ancestorSel = buildSelector(ancestor)
@@ -495,7 +529,21 @@ export function installFocusClipWatcher(options) {
   const handleFocusIn = (event) => {
     const el = event && event.target
     if (!el || typeof el.getBoundingClientRect !== 'function') return
+    if (typeof el.getAttribute === 'function' && el.getAttribute('role') === 'separator') return
+    const ignoreSelectors = Array.isArray(opts.ignoreSelectors)
+      ? opts.ignoreSelectors.filter((s) => typeof s === 'string' && s.trim().length > 0)
+      : []
+    if (ignoreSelectors.length > 0 && typeof el.matches === 'function') {
+      for (const sel of ignoreSelectors) {
+        try {
+          if (el.matches(sel)) return
+        } catch {
+          // Ignore invalid caller selectors
+        }
+      }
+    }
 
+    const FORM_CONTROL_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'])
     const elRect = el.getBoundingClientRect()
     let anc = el.parentElement
     while (anc && anc !== doc.body && anc !== doc.documentElement) {
@@ -519,11 +567,21 @@ export function installFocusClipWatcher(options) {
         const left = Math.round((elRect.left - clipLeft) * 10) / 10
         const right = Math.round((clipRight - elRect.right) * 10) / 10
 
+        const isFullBleedCanvas =
+          !FORM_CONTROL_TAGS.has(el.tagName) &&
+          elRect.width >= 200 &&
+          elRect.height >= 200 &&
+          Math.abs(top) <= 1 &&
+          Math.abs(bottom) <= 1 &&
+          Math.abs(left) <= 1 &&
+          Math.abs(right) <= 1
+        if (isFullBleedCanvas) break
+
         const clippedSides = []
-        if (isClipping(oy) && top < minBufferPx) clippedSides.push(`top(${top}px)`)
-        if (isClipping(oy) && bottom < minBufferPx) clippedSides.push(`bottom(${bottom}px)`)
-        if (isClipping(ox) && left < minBufferPx) clippedSides.push(`left(${left}px)`)
-        if (isClipping(ox) && right < minBufferPx) clippedSides.push(`right(${right}px)`)
+        if (isClipping(oy) && top >= -2 && top < minBufferPx) clippedSides.push(`top(${top}px)`)
+        if (isClipping(oy) && bottom >= -2 && bottom < minBufferPx) clippedSides.push(`bottom(${bottom}px)`)
+        if (isClipping(ox) && left >= -2 && left < minBufferPx) clippedSides.push(`left(${left}px)`)
+        if (isClipping(ox) && right >= -2 && right < minBufferPx) clippedSides.push(`right(${right}px)`)
 
         if (clippedSides.length > 0) {
           const ancestorSel = buildSelector(anc)

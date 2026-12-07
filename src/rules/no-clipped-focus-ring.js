@@ -143,6 +143,38 @@ function isFocusRingRemovalToken(token) {
   return base === 'ring-0' || base === 'ring-none' || base === 'ring-transparent'
 }
 
+function isFocusRingHostToken(token) {
+  const { modifiers, base } = parseClassToken(token)
+  const hasHostFocusMod = modifiers.some(
+    (m) => m === 'focus-within' || /^has-\[.*focus(?:-visible|-within)?.*\]$/.test(m),
+  )
+  if (!hasHostFocusMod) return false
+  if (base === 'ring-0' || base === 'ring-none' || base === 'ring-transparent') return false
+  return base === 'ring' || /^ring-(?:[1-9]\d*|\[(?:\d*\.)?[1-9]\d*(?:px|rem|em)\])$/.test(base)
+}
+
+function isDelegatedFocusRingControl(node, bindings) {
+  const slotAttrs = findAttributes(node, ['data-slot'])
+  if (slotAttrs.some((a) => getStaticAttributeValue(a) === 'input-group-control')) {
+    return true
+  }
+  if (findAttributes(node, ['data-focus-ring-delegated']).length > 0) {
+    return true
+  }
+  const ancestors = getAncestorElements(node)
+  const limit = Math.min(ancestors.length, 4)
+  for (let i = 0; i < limit; i++) {
+    const anc = ancestors[i]
+    if (findAttributes(anc, ['data-focus-ring-host']).length > 0) return true
+    if (findAttributes(anc, ['data-slot']).some((a) => getStaticAttributeValue(a) === 'input-group')) {
+      return true
+    }
+    const ancTokens = getElementClassTokens(anc, bindings)
+    if (ancTokens.some(isFocusRingHostToken)) return true
+  }
+  return false
+}
+
 function lookupDefaultPadding(name, paddedMap) {
   if (!name) return 0
   if (Object.prototype.hasOwnProperty.call(paddedMap, name)) {
@@ -392,8 +424,8 @@ export default {
       const isClipComp = isClipComponentName(name)
       const bordered = hasVisibleBorder(tokens)
 
-      // R5b: Ban focus ring removal evasion on focusable controls
-      if (subrules.r5 && isFocusableElement(node)) {
+      // R5b: Ban focus ring removal evasion on focusable controls (exempt composite focus-within hosts)
+      if (subrules.r5 && isFocusableElement(node) && !isDelegatedFocusRingControl(node, bindings)) {
         const removedToken = tokens.find(isFocusRingRemovalToken)
         if (removedToken) {
           context.report({

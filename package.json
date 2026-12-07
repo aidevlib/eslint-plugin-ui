@@ -1,6 +1,6 @@
 {
   "name": "@aidevlib/eslint-plugin-ui",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Framework-agnostic ESLint plugin and browser DOM geometry audit probe for AIDevLib UI engineering guardrails (React JSX & Vue SFC).",
   "license": "MIT",
   "type": "module",
