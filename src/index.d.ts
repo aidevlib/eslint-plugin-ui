@@ -31,6 +31,8 @@ export interface NoClippedFocusRingOptions {
   dialogBodyComponents?: string[]
   /** Additional sheet/drawer body component names checked by R3 for top padding. */
   sheetBodyComponents?: string[]
+  /** Additional composite wrapper component names that host `focus-within`/`has-[:focus-visible]` rings for inner controls. Default includes `['InputGroup']`. */
+  focusRingHostComponents?: string[]
   /** Component names carrying built-in default padding (overridden when `p-0`/`pt-0` is passed). */
   paddedComponents?: Record<string, number | PaddingBox>
   /** Fine-grained toggle for subrules R1~R6. */

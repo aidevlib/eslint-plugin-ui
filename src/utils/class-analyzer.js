@@ -277,6 +277,157 @@ export function extractClassTokensFromNode(node, bindings = new Map(), visitedId
 }
 
 /**
+ * Test whether EVERY runtime branch of a className/class AST expression guarantees
+ * at least one token matching `predicate`.
+ * Unlike `extractClassTokensFromNode` (which takes the union across branches),
+ * this prevents false exemptions when only one ternary/logical branch applies a class.
+ *
+ * @param {any} node
+ * @param {(token: string) => boolean} predicate
+ * @param {Map<string, any>} [bindings]
+ * @param {Set<string>} [visitedIds]
+ * @returns {boolean}
+ */
+export function nodeAllBranchesMatch(node, predicate, bindings = new Map(), visitedIds = new Set()) {
+  if (!node || typeof node !== 'object') return false
+
+  switch (node.type) {
+    case 'Literal':
+    case 'VLiteral':
+      return typeof node.value === 'string' && splitClassString(node.value).some(predicate)
+
+    case 'JSXExpressionContainer':
+    case 'VExpressionContainer':
+      return nodeAllBranchesMatch(node.expression, predicate, bindings, visitedIds)
+
+    case 'TemplateLiteral': {
+      const quasis = node.quasis || []
+      for (const q of quasis) {
+        const cooked = q?.value?.cooked ?? q?.value?.raw ?? ''
+        if (splitClassString(cooked).some(predicate)) return true
+      }
+      for (const expr of node.expressions || []) {
+        if (nodeAllBranchesMatch(expr, predicate, bindings, visitedIds)) return true
+      }
+      return false
+    }
+
+    case 'BinaryExpression':
+      if (node.operator === '+') {
+        return (
+          nodeAllBranchesMatch(node.left, predicate, bindings, visitedIds) ||
+          nodeAllBranchesMatch(node.right, predicate, bindings, visitedIds)
+        )
+      }
+      return false
+
+    case 'LogicalExpression':
+      if (node.operator === '||' || node.operator === '??') {
+        return (
+          nodeAllBranchesMatch(node.left, predicate, bindings, visitedIds) &&
+          nodeAllBranchesMatch(node.right, predicate, bindings, visitedIds)
+        )
+      }
+      return false
+
+    case 'ConditionalExpression':
+      return (
+        nodeAllBranchesMatch(node.consequent, predicate, bindings, visitedIds) &&
+        nodeAllBranchesMatch(node.alternate, predicate, bindings, visitedIds)
+      )
+
+    case 'ArrayExpression':
+      return (node.elements || []).some((el) => {
+        if (!el) return false
+        const target = el.type === 'SpreadElement' ? el.argument : el
+        return nodeAllBranchesMatch(target, predicate, bindings, visitedIds)
+      })
+
+    case 'ObjectExpression': {
+      for (const prop of node.properties || []) {
+        if (prop.type !== 'Property') continue
+        // Only statically truthy literals guarantee the class is applied
+        const isStaticTruthy =
+          prop.value?.type === 'Literal' && Boolean(prop.value.value)
+        if (!isStaticTruthy) continue
+        let keyStr = null
+        if (!prop.computed && prop.key?.type === 'Identifier') {
+          keyStr = prop.key.name
+        } else if (prop.key?.type === 'Literal' && typeof prop.key.value === 'string') {
+          keyStr = prop.key.value
+        } else if (prop.key?.type === 'TemplateLiteral' && prop.key.expressions.length === 0) {
+          keyStr = prop.key.quasis[0]?.value?.cooked ?? ''
+        }
+        if (keyStr && splitClassString(keyStr).some(predicate)) return true
+      }
+      return false
+    }
+
+    case 'CallExpression': {
+      const calleeName = getCalleeName(node.callee)
+      if (!calleeName) return false
+      if (calleeName === 'cva' || calleeName === 'tv') {
+        return node.arguments[0]
+          ? nodeAllBranchesMatch(node.arguments[0], predicate, bindings, visitedIds)
+          : false
+      }
+      if (CLASS_HELPER_NAMES.has(calleeName)) {
+        return (node.arguments || []).some((arg) => {
+          if (!arg) return false
+          const target = arg.type === 'SpreadElement' ? arg.argument : arg
+          return nodeAllBranchesMatch(target, predicate, bindings, visitedIds)
+        })
+      }
+      if (bindings.has(calleeName) && !visitedIds.has(calleeName)) {
+        const nextVisited = new Set(visitedIds)
+        nextVisited.add(calleeName)
+        if (nodeAllBranchesMatch(bindings.get(calleeName), predicate, bindings, nextVisited)) {
+          return true
+        }
+        for (const arg of node.arguments || []) {
+          if (arg?.type === 'ObjectExpression') {
+            for (const prop of arg.properties || []) {
+              if (
+                prop.type === 'Property' &&
+                ((prop.key?.type === 'Identifier' &&
+                  (prop.key.name === 'className' || prop.key.name === 'class')) ||
+                  (prop.key?.type === 'Literal' &&
+                    (prop.key.value === 'className' || prop.key.value === 'class')))
+              ) {
+                if (nodeAllBranchesMatch(prop.value, predicate, bindings, nextVisited)) {
+                  return true
+                }
+              }
+            }
+          }
+        }
+      }
+      return false
+    }
+
+    case 'Identifier': {
+      if (bindings.has(node.name) && !visitedIds.has(node.name)) {
+        const nextVisited = new Set(visitedIds)
+        nextVisited.add(node.name)
+        return nodeAllBranchesMatch(bindings.get(node.name), predicate, bindings, nextVisited)
+      }
+      return false
+    }
+
+    case 'ParenthesizedExpression':
+    case 'TSAsExpression':
+    case 'TSTypeAssertion':
+    case 'TSNonNullExpression':
+    case 'TSSatisfiesExpression':
+    case 'ChainExpression':
+      return nodeAllBranchesMatch(node.expression, predicate, bindings, visitedIds)
+
+    default:
+      return false
+  }
+}
+
+/**
  * Split a Tailwind token into modifiers and normalized base class.
  * Respects brackets `[...]` and parentheses `(...)` so arbitrary variants stay intact.
  * @param {string} raw
@@ -512,6 +663,141 @@ export function parsePositiveMargin(tokens) {
   return { top, right, bottom, left }
 }
 
+const NON_PIXEL_OFFSET_KEYWORDS = new Set(['auto', 'full', 'screen', 'min', 'max', 'fit'])
+
+/**
+ * Check whether base classes establish a CSS positioning containing block
+ * (`relative`, `absolute`, `fixed`, `sticky`) in source order.
+ * @param {string[]} tokens
+ * @returns {boolean}
+ */
+export function hasPositioningContext(tokens) {
+  let pos = 'static'
+  for (const token of tokens) {
+    const { modifiers, base: cls } = parseClassToken(token)
+    if (modifiers.length > 0) continue
+    if (
+      cls === 'static' ||
+      cls === 'relative' ||
+      cls === 'absolute' ||
+      cls === 'fixed' ||
+      cls === 'sticky'
+    ) {
+      pos = cls
+    }
+  }
+  return pos !== 'static'
+}
+
+/**
+ * Parse `absolute` positioning and explicit pixel inset/edge offsets (`top-*`, `right-*`,
+ * `bottom-*`, `left-*`, `start-*`, `end-*`, `inset-*`, `inset-x-*`, `inset-y-*`) in source order.
+ * Negative offsets return negative pixel values; `auto`/percentage/full keywords return `null`.
+ * @param {string[]} tokens
+ * @returns {{
+ *   isAbsolute: boolean,
+ *   top: number | null,
+ *   right: number | null,
+ *   bottom: number | null,
+ *   left: number | null,
+ *   hasFullWidth: boolean,
+ *   hasFullHeight: boolean,
+ * }}
+ */
+export function parseAbsoluteOffsets(tokens) {
+  let pos = 'static'
+  let top = null
+  let right = null
+  let bottom = null
+  let left = null
+  let hasFullWidth = false
+  let hasFullHeight = false
+
+  for (const token of tokens) {
+    const { modifiers, base: cls } = parseClassToken(token)
+    if (modifiers.length > 0) continue
+
+    if (
+      cls === 'static' ||
+      cls === 'relative' ||
+      cls === 'absolute' ||
+      cls === 'fixed' ||
+      cls === 'sticky'
+    ) {
+      pos = cls
+      continue
+    }
+
+    if (cls === 'w-full' || cls === 'w-screen' || cls === 'size-full') {
+      hasFullWidth = true
+    } else if (/^w-(?!full$|screen$)/.test(cls)) {
+      hasFullWidth = false
+    }
+    if (cls === 'h-full' || cls === 'h-screen' || cls === 'size-full') {
+      hasFullHeight = true
+    } else if (/^h-(?!full$|screen$)/.test(cls)) {
+      hasFullHeight = false
+    }
+
+    const neg = cls.startsWith('-')
+    const normalized = neg ? cls.slice(1) : cls
+    const match = normalized.match(/^(inset-x|inset-y|inset|top|right|bottom|left|start|end)-(.+)$/)
+    if (!match) continue
+
+    const [, prefix, rawVal] = match
+    let px = null
+    if (!NON_PIXEL_OFFSET_KEYWORDS.has(rawVal)) {
+      const parsed = parseSpacingPx(rawVal)
+      if (parsed !== null) {
+        px = neg ? -parsed : parsed
+      }
+    }
+
+    switch (prefix) {
+      case 'inset':
+        top = px
+        right = px
+        bottom = px
+        left = px
+        break
+      case 'inset-x':
+        left = px
+        right = px
+        break
+      case 'inset-y':
+        top = px
+        bottom = px
+        break
+      case 'top':
+        top = px
+        break
+      case 'right':
+      case 'end':
+        right = px
+        break
+      case 'bottom':
+        bottom = px
+        break
+      case 'left':
+      case 'start':
+        left = px
+        break
+      default:
+        break
+    }
+  }
+
+  return {
+    isAbsolute: pos === 'absolute',
+    top,
+    right,
+    bottom,
+    left,
+    hasFullWidth,
+    hasFullHeight,
+  }
+}
+
 /**
  * Determine whether base classes apply a visible border (excludes `border-0`,
  * `border-none`, and `border-transparent`).
@@ -610,7 +896,7 @@ export function analyzeOverflow(tokens) {
         const mode = cls.slice('overflow-'.length)
         xMode = mode
         yMode = mode
-        matchedTokens.push(cls)
+        if (!matchedTokens.includes(cls)) matchedTokens.push(cls)
         break
       }
       case 'overflow-x-visible':
@@ -626,7 +912,7 @@ export function analyzeOverflow(tokens) {
         if (yMode === 'visible' && (mode === 'auto' || mode === 'scroll')) {
           yMode = 'auto'
         }
-        matchedTokens.push(cls)
+        if (!matchedTokens.includes(cls)) matchedTokens.push(cls)
         break
       }
       case 'overflow-y-visible':
@@ -638,7 +924,7 @@ export function analyzeOverflow(tokens) {
       case 'overflow-y-scroll': {
         const mode = cls.slice('overflow-y-'.length)
         yMode = mode
-        matchedTokens.push(cls)
+        if (!matchedTokens.includes(cls)) matchedTokens.push(cls)
         break
       }
       default:

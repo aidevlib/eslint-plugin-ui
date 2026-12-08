@@ -7,8 +7,10 @@
 import {
   analyzeOverflow,
   getNegativeMargins,
+  hasPositioningContext,
   hasScrollbarHiding,
   hasVisibleBorder,
+  parseAbsoluteOffsets,
   parseClassToken,
   parsePadding,
   parsePositiveMargin,
@@ -16,6 +18,7 @@ import {
 import {
   createElementVisitor,
   createNameMatcher,
+  elementAllBranchesMatch,
   findAttributes,
   getAncestorElements,
   getChildElements,
@@ -23,6 +26,8 @@ import {
   getElementName,
   getStaticAttributeValue,
   hasInteractiveFocusAttr,
+  hasNegativeTabIndex,
+  isStaticallyHiddenElement,
   toKebabCase,
 } from '../utils/ast.js'
 
@@ -110,12 +115,17 @@ export const DEFAULT_TABS_CONTENT_COMPONENTS = [
 
 export const DEFAULT_DIALOG_BODY_COMPONENTS = ['DialogBody', 'ModalBody']
 export const DEFAULT_SHEET_BODY_COMPONENTS = ['SheetBody', 'DrawerBody']
+export const DEFAULT_FOCUS_RING_HOST_COMPONENTS = ['InputGroup']
+
+const DEFAULT_SHEET_BODY_PADDING = { top: 0, right: 16, bottom: 16, left: 16 }
 
 export const DEFAULT_PADDED_COMPONENTS = {
   DialogBody: 16,
   ModalBody: 16,
   DialogContent: 16,
   SheetContent: 16,
+  SheetBody: DEFAULT_SHEET_BODY_PADDING,
+  DrawerBody: DEFAULT_SHEET_BODY_PADDING,
   CardContent: 16,
   ElDialog: 16,
   'el-dialog': 16,
@@ -143,6 +153,43 @@ function isFocusRingRemovalToken(token) {
   return base === 'ring-0' || base === 'ring-none' || base === 'ring-transparent'
 }
 
+function isInsetFocusRingToken(token) {
+  const { modifiers, base } = parseClassToken(token)
+  if (base !== 'ring-inset') return false
+  if (modifiers.length === 0) return true
+  return modifiers.some(
+    (m) =>
+      m === 'focus' ||
+      m === 'focus-visible' ||
+      m === 'focus-within' ||
+      /^(?:group|peer)-focus(?:-visible|-within)?(?:\/[\w-]+)?$/.test(m),
+  )
+}
+
+function hasOutwardRingOffsetToken(token) {
+  const { base } = parseClassToken(token)
+  return /^ring-offset-(?:[1-9]\d*|\[(?:\d*\.)?[1-9]\d*(?:px|rem|em)\])$/.test(base)
+}
+
+function hasOutwardFocusOutlineToken(token) {
+  const { modifiers, base } = parseClassToken(token)
+  const hasFocusMod = modifiers.some((m) => m === 'focus' || m === 'focus-visible')
+  if (!hasFocusMod) return false
+  return (
+    base === 'outline' ||
+    /^outline-(?:[1-9]\d*|\[(?:\d*\.)?[1-9]\d*(?:px|rem|em)\])$/.test(base)
+  )
+}
+
+function hasInsetFocusRing(node, bindings, tokens) {
+  if (!elementAllBranchesMatch(node, bindings, isInsetFocusRingToken)) {
+    return false
+  }
+  if (tokens.some(hasOutwardRingOffsetToken)) return false
+  if (tokens.some(hasOutwardFocusOutlineToken)) return false
+  return true
+}
+
 function isFocusRingHostToken(token) {
   const { modifiers, base } = parseClassToken(token)
   const hasHostFocusMod = modifiers.some(
@@ -153,7 +200,27 @@ function isFocusRingHostToken(token) {
   return base === 'ring' || /^ring-(?:[1-9]\d*|\[(?:\d*\.)?[1-9]\d*(?:px|rem|em)\])$/.test(base)
 }
 
-function isDelegatedFocusRingControl(node, bindings) {
+function isFocusRingHostElement(node, bindings, isFocusRingHostName) {
+  if (findAttributes(node, ['data-focus-ring-host']).length > 0) return true
+  if (findAttributes(node, ['data-slot']).some((a) => getStaticAttributeValue(a) === 'input-group')) {
+    return true
+  }
+  if (isFocusRingHostName(getElementName(node))) return true
+  return elementAllBranchesMatch(node, bindings, isFocusRingHostToken)
+}
+
+function isSelfDelegatedFocusControl(node, bindings) {
+  const slotAttrs = findAttributes(node, ['data-slot'])
+  if (slotAttrs.some((a) => getStaticAttributeValue(a) === 'input-group-control')) {
+    return true
+  }
+  if (findAttributes(node, ['data-focus-ring-delegated']).length > 0) {
+    return true
+  }
+  return elementAllBranchesMatch(node, bindings, isFocusRingRemovalToken)
+}
+
+function isDelegatedFocusRingControl(node, bindings, isFocusRingHostName) {
   const slotAttrs = findAttributes(node, ['data-slot'])
   if (slotAttrs.some((a) => getStaticAttributeValue(a) === 'input-group-control')) {
     return true
@@ -164,19 +231,29 @@ function isDelegatedFocusRingControl(node, bindings) {
   const ancestors = getAncestorElements(node)
   const limit = Math.min(ancestors.length, 4)
   for (let i = 0; i < limit; i++) {
-    const anc = ancestors[i]
-    if (findAttributes(anc, ['data-focus-ring-host']).length > 0) return true
-    if (findAttributes(anc, ['data-slot']).some((a) => getStaticAttributeValue(a) === 'input-group')) {
+    if (isFocusRingHostElement(ancestors[i], bindings, isFocusRingHostName)) {
       return true
     }
-    const ancTokens = getElementClassTokens(anc, bindings)
-    if (ancTokens.some(isFocusRingHostToken)) return true
   }
   return false
 }
 
-function lookupDefaultPadding(name, paddedMap) {
-  if (!name) return 0
+function hasFocusRingHostAtOrAbove(rootNode, bindings, isFocusRingHostName) {
+  if (isFocusRingHostElement(rootNode, bindings, isFocusRingHostName)) {
+    return true
+  }
+  const ancestors = getAncestorElements(rootNode)
+  const limit = Math.min(ancestors.length, 3)
+  for (let i = 0; i < limit; i++) {
+    if (isFocusRingHostElement(ancestors[i], bindings, isFocusRingHostName)) {
+      return true
+    }
+  }
+  return false
+}
+
+function lookupDefaultPadding(name, paddedMap, fallback = 0) {
+  if (!name) return fallback
   if (Object.prototype.hasOwnProperty.call(paddedMap, name)) {
     return paddedMap[name]
   }
@@ -184,7 +261,7 @@ function lookupDefaultPadding(name, paddedMap) {
   for (const [key, val] of Object.entries(paddedMap)) {
     if (toKebabCase(key) === kebab) return val
   }
-  return 0
+  return fallback
 }
 
 function isTablistRole(node) {
@@ -211,6 +288,7 @@ export default {
           tabsContentComponents: { type: 'array', items: { type: 'string' } },
           dialogBodyComponents: { type: 'array', items: { type: 'string' } },
           sheetBodyComponents: { type: 'array', items: { type: 'string' } },
+          focusRingHostComponents: { type: 'array', items: { type: 'string' } },
           paddedComponents: {
             type: 'object',
             additionalProperties: {
@@ -306,12 +384,19 @@ export default {
       ...DEFAULT_SHEET_BODY_COMPONENTS,
       ...(rawOptions.sheetBodyComponents || []),
     ])
+    const isFocusRingHostName = createNameMatcher([
+      ...DEFAULT_FOCUS_RING_HOST_COMPONENTS,
+      ...(rawOptions.focusRingHostComponents || []),
+    ])
     const paddedComponents = {
       ...DEFAULT_PADDED_COMPONENTS,
       ...(rawOptions.paddedComponents || {}),
     }
 
-    function isFocusableElement(node) {
+    function isFocusableElement(node, bindings) {
+      if (isStaticallyHiddenElement(node, bindings) || hasNegativeTabIndex(node)) {
+        return false
+      }
       const name = getElementName(node)
       if (isFocusableName(name)) return true
       return hasInteractiveFocusAttr(node)
@@ -335,20 +420,64 @@ export default {
      */
     function findUnbufferedFocusable(rootNode, rootPadding, bindings) {
       let worst = null
+      const rootTokens = getElementClassTokens(rootNode, bindings)
+      const initialPosAcc = hasPositioningContext(rootTokens)
+        ? { top: 0, right: 0, bottom: 0, left: 0 }
+        : null
+      const hostAtOrAboveRoot = hasFocusRingHostAtOrAbove(rootNode, bindings, isFocusRingHostName)
 
-      function dfs(children, acc) {
+      function dfs(children, acc, posAcc) {
         for (const child of children) {
           const childName = getElementName(child)
           const childTokens = getElementClassTokens(child, bindings)
 
-          if (isFocusableElement(child)) {
-            const margin = parsePositiveMargin(childTokens)
-            const eff = {
-              top: acc.top + margin.top,
-              right: acc.right + margin.right,
-              bottom: acc.bottom + margin.bottom,
-              left: acc.left + margin.left,
+          if (isStaticallyHiddenElement(child, bindings)) {
+            continue
+          }
+
+          if (isFocusableElement(child, bindings)) {
+            // Exempt controls whose focus ring is drawn inset inside their own box
+            if (hasInsetFocusRing(child, bindings, childTokens)) {
+              continue
             }
+            // Exempt controls that explicitly delegate their focus ring to a host at or outside `rootNode`
+            if (hostAtOrAboveRoot && isSelfDelegatedFocusControl(child, bindings)) {
+              continue
+            }
+
+            let eff
+            const abs = parseAbsoluteOffsets(childTokens)
+            if (abs.isAbsolute && posAcc !== null) {
+              const hasVertXor = (abs.top !== null) !== (abs.bottom !== null)
+              const hasHorizXor = (abs.left !== null) !== (abs.right !== null)
+              const isCornerAnchored =
+                hasVertXor && hasHorizXor && !abs.hasFullWidth && !abs.hasFullHeight
+
+              if (isCornerAnchored) {
+                eff = {
+                  top: abs.top !== null ? posAcc.top + abs.top : Infinity,
+                  right: abs.right !== null ? posAcc.right + abs.right : Infinity,
+                  bottom: abs.bottom !== null ? posAcc.bottom + abs.bottom : Infinity,
+                  left: abs.left !== null ? posAcc.left + abs.left : Infinity,
+                }
+              } else {
+                eff = {
+                  top: abs.top !== null ? posAcc.top + abs.top : posAcc.top,
+                  right: abs.right !== null ? posAcc.right + abs.right : posAcc.right,
+                  bottom: abs.bottom !== null ? posAcc.bottom + abs.bottom : posAcc.bottom,
+                  left: abs.left !== null ? posAcc.left + abs.left : posAcc.left,
+                }
+              }
+            } else {
+              const margin = parsePositiveMargin(childTokens)
+              eff = {
+                top: acc.top + margin.top,
+                right: acc.right + margin.right,
+                bottom: acc.bottom + margin.bottom,
+                left: acc.left + margin.left,
+              }
+            }
+
             const missingSides = []
             if (eff.top < minBufferPx) missingSides.push('top')
             if (eff.right < minBufferPx) missingSides.push('right')
@@ -379,16 +508,23 @@ export default {
             bottom: acc.bottom + childPad.bottom,
             left: acc.left + childPad.left,
           }
-          dfs(getChildElements(child), nextAcc)
+          const nextPosAcc = hasPositioningContext(childTokens)
+            ? { top: acc.top, right: acc.right, bottom: acc.bottom, left: acc.left }
+            : posAcc
+          dfs(getChildElements(child), nextAcc, nextPosAcc)
         }
       }
 
-      dfs(getChildElements(rootNode), {
-        top: rootPadding.top,
-        right: rootPadding.right,
-        bottom: rootPadding.bottom,
-        left: rootPadding.left,
-      })
+      dfs(
+        getChildElements(rootNode),
+        {
+          top: rootPadding.top,
+          right: rootPadding.right,
+          bottom: rootPadding.bottom,
+          left: rootPadding.left,
+        },
+        initialPosAcc,
+      )
       return worst
     }
 
@@ -425,7 +561,11 @@ export default {
       const bordered = hasVisibleBorder(tokens)
 
       // R5b: Ban focus ring removal evasion on focusable controls (exempt composite focus-within hosts)
-      if (subrules.r5 && isFocusableElement(node) && !isDelegatedFocusRingControl(node, bindings)) {
+      if (
+        subrules.r5 &&
+        isFocusableElement(node, bindings) &&
+        !isDelegatedFocusRingControl(node, bindings, isFocusRingHostName)
+      ) {
         const removedToken = tokens.find(isFocusRingRemovalToken)
         if (removedToken) {
           context.report({
@@ -457,7 +597,12 @@ export default {
 
       // R3c: SheetBody / DrawerBody missing top padding (pt-1+)
       if (subrules.r3 && isSheetBodyName(name)) {
-        const sheetPad = parsePadding(tokens, { top: 0, right: 16, bottom: 16, left: 16 })
+        const defaultSheetPad = lookupDefaultPadding(
+          name,
+          paddedComponents,
+          DEFAULT_SHEET_BODY_PADDING,
+        )
+        const sheetPad = parsePadding(tokens, defaultSheetPad)
         const worst = findUnbufferedFocusable(node, sheetPad, bindings)
         if (worst && worst.eff.top < minBufferPx) {
           if (subrules.r5 && worst.eff.top > 0 && worst.eff.top < minBufferPx) {

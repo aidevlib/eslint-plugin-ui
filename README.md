@@ -125,8 +125,8 @@ module.exports = {
 覆盖 R1~R6 六条聚焦环防裁切子规则：
 
 - **R1**：`overflow-x-auto` / `overflow-x-scroll` 含可聚焦控件缺纵轴 `>= 4px` 缓冲，以及含分段/标签栏（`TabsList` / `SegmentedControl` / `el-tabs` 等）缺 `no-scrollbar`。
-- **R2**：`overflow-hidden` / `overflow-y-auto` / `overflow-auto` / `overflow-scroll` 含可聚焦控件缺四边缓冲（支持 `paddedComponents` 默认留白并在显式写 `p-0`/`pt-0` 时拦截），并按容器是否有可见边框给出差异化修复指引。
-- **R3**：`TabsContent` 裁切、`DialogBody` 内嵌套零内边距 `overflow-hidden`、`SheetBody`/`DrawerBody` 缺失顶部 `pt-1+` 留白。
+- **R2**：`overflow-hidden` / `overflow-y-auto` / `overflow-auto` / `overflow-scroll` 含可聚焦控件缺四边缓冲（支持 `paddedComponents` 默认留白并在显式写 `p-0`/`pt-0` 时拦截；自动豁免隐藏/非 Tab 控件、`focus-visible:ring-inset` 内嵌环、已上提至全分支 `focus-within:ring-*` 宿主的委托控件及具备安全偏移的 `absolute` 角标按钮），并按容器是否有可见边框给出差异化修复指引。
+- **R3**：`TabsContent` 裁切、`DialogBody` 内嵌套零内边距 `overflow-hidden`、`SheetBody`/`DrawerBody` 缺失顶部 `pt-1+` 留白（尊重 `paddedComponents.SheetBody` 自定义默认内边距）。
 - **R4**：黑盒滚动组件（`ScrollArea`、`ElScrollbar` / `el-scrollbar`、`NScrollbar` / `n-scrollbar`）合并 `className` / `viewportClassName` / `contentClassName` / `wrap-class` / `view-class` 检查缓冲。
 - **R5**：拦截 `1px~3px` 临界缓冲（如 `p-0.5`、`p-[3px]`）与通过 `focus-visible:ring-0` / `focus:ring-0` 删环规避。
 - **R6**：禁止带可见边框的裁切容器同时使用 `-m-1` / `-mx-1` / `-my-1` 等负外边距。

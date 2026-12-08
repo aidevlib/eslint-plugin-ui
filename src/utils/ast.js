@@ -3,7 +3,12 @@
  * Gracefully degrades to JSX-only when `vue-eslint-parser` is not installed.
  */
 
-import { collectConstBindings, extractClassTokensFromNode } from './class-analyzer.js'
+import {
+  collectConstBindings,
+  extractClassTokensFromNode,
+  nodeAllBranchesMatch,
+  parseClassToken,
+} from './class-analyzer.js'
 
 /**
  * @param {string} name
@@ -165,7 +170,33 @@ export function getElementClassTokens(node, bindings, attrNames = ['className', 
 }
 
 /**
- * Extract string literal value of an attribute if statically determinable.
+ * Test whether at least one class attribute on an element guarantees a token matching
+ * `predicate` across EVERY branch of its expression.
+ * @param {any} node
+ * @param {Map<string, any>} bindings
+ * @param {(token: string) => boolean} predicate
+ * @param {string[]} [attrNames=['className', 'class']]
+ * @returns {boolean}
+ */
+export function elementAllBranchesMatch(
+  node,
+  bindings,
+  predicate,
+  attrNames = ['className', 'class'],
+) {
+  const attrs = findAttributes(node, attrNames)
+  for (const attr of attrs) {
+    if (!attr.value) continue
+    if (nodeAllBranchesMatch(attr.value, predicate, bindings)) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Extract string/boolean/number literal value of an attribute if statically determinable.
+ * Supports signed numeric unary expressions (e.g. `tabIndex={-1}`).
  * @param {any} attr
  * @returns {string | boolean | number | null}
  */
@@ -181,8 +212,70 @@ export function getStaticAttributeValue(attr) {
   ) {
     const expr = attr.value.expression
     if (expr?.type === 'Literal') return expr.value
+    if (
+      expr?.type === 'UnaryExpression' &&
+      (expr.operator === '-' || expr.operator === '+') &&
+      expr.argument?.type === 'Literal' &&
+      typeof expr.argument.value === 'number'
+    ) {
+      return expr.operator === '-' ? -expr.argument.value : expr.argument.value
+    }
   }
   return null
+}
+
+/**
+ * Check whether an element has a statically negative `tabIndex` / `tabindex` (e.g. `tabIndex={-1}`).
+ * @param {any} node
+ * @returns {boolean}
+ */
+export function hasNegativeTabIndex(node) {
+  const tabAttrs = findAttributes(node, ['tabIndex', 'tabindex'])
+  for (const attr of tabAttrs) {
+    const val = getStaticAttributeValue(attr)
+    if (typeof val === 'number' && val < 0) return true
+    if (typeof val === 'string' && val.trim() !== '' && Number(val) < 0) return true
+  }
+  return false
+}
+
+/**
+ * Check whether an element is statically hidden from both visual layout and focus
+ * (e.g. `hidden`, `type="hidden"`, `aria-hidden="true"`, or unconditional `hidden`/`sr-only`/`invisible` class).
+ * Dynamic expressions like `hidden={isHidden}` return `false` to avoid false negatives.
+ * @param {any} node
+ * @param {Map<string, any>} bindings
+ * @returns {boolean}
+ */
+export function isStaticallyHiddenElement(node, bindings) {
+  const hiddenAttrs = findAttributes(node, ['hidden'])
+  for (const attr of hiddenAttrs) {
+    const val = getStaticAttributeValue(attr)
+    if (val === true || val === '' || val === 'hidden' || val === 'until-found') {
+      return true
+    }
+  }
+
+  const typeAttrs = findAttributes(node, ['type'])
+  for (const attr of typeAttrs) {
+    const val = getStaticAttributeValue(attr)
+    if (typeof val === 'string' && val.toLowerCase() === 'hidden') {
+      return true
+    }
+  }
+
+  const ariaHiddenAttrs = findAttributes(node, ['aria-hidden'])
+  for (const attr of ariaHiddenAttrs) {
+    const val = getStaticAttributeValue(attr)
+    if (val === true || val === 'true') {
+      return true
+    }
+  }
+
+  return elementAllBranchesMatch(node, bindings, (token) => {
+    const { modifiers, base } = parseClassToken(token)
+    return modifiers.length === 0 && (base === 'hidden' || base === 'sr-only' || base === 'invisible')
+  })
 }
 
 /**

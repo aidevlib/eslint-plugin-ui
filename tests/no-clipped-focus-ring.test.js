@@ -72,6 +72,44 @@ test('no-clipped-focus-ring (React JSX: R1~R6 + custom options)', () => {
       {
         code: `<div className="rounded-md border has-[[data-slot=ctrl]:focus-visible]:ring-3"><Textarea className="focus-visible:ring-0" /></div>`,
       },
+      // R5b exemption: custom / default InputGroup host wrapping focus-visible:ring-0 child
+      {
+        code: `<InputGroup><Textarea className="focus-visible:ring-0" /></InputGroup>`,
+      },
+      // R3c: SheetBody respects configured paddedComponents.SheetBody top padding
+      {
+        code: `<SheetBody className="px-4 pb-4"><Input /></SheetBody>`,
+        options: [{ paddedComponents: { SheetBody: { top: 4, right: 16, bottom: 16, left: 16 } } }],
+      },
+      // R2: statically hidden / non-tabbable controls inside overflow container are exempt
+      {
+        code: `<div className="overflow-hidden rounded-lg border"><input type="file" hidden /><div className="p-2"><Button>Upload</Button></div></div>`,
+      },
+      {
+        code: `<div role="tree" tabIndex={0} className="overflow-auto"><div role="treeitem"><Checkbox tabIndex={-1} aria-hidden /></div></div>`,
+      },
+      {
+        code: `<div className="overflow-hidden"><input type="hidden" /><button className="sr-only">Hidden</button></div>`,
+      },
+      {
+        code: `<div className="overflow-hidden"><div className="hidden"><Input /></div></div>`,
+      },
+      // R2: focus-visible:ring-inset controls draw ring inside their own box and cannot be clipped
+      {
+        code: `<div className="divide-y overflow-hidden rounded-lg border"><button className="outline-none focus-visible:ring-2 focus-visible:ring-inset">Row</button></div>`,
+      },
+      // R2: focus-within:ring-* on all ternary branches of host exempts delegated ring-0 child
+      {
+        code: `<div className={invalid ? 'overflow-hidden rounded-lg border focus-within:ring-2' : 'overflow-hidden rounded-lg border focus-within:ring-2'}><Input className="focus-visible:ring-0" /></div>`,
+      },
+      // R2: corner-anchored absolute button with >= minBufferPx offsets inside relative clip box
+      {
+        code: `<div className="relative overflow-hidden rounded-lg border"><img src="/cover.png" /><Button className="absolute top-1.5 right-1.5">X</Button></div>`,
+      },
+      // R2: full-inset absolute control with >= minBufferPx on all sides
+      {
+        code: `<div className="relative overflow-hidden"><Button className="absolute inset-1">Overlay</Button></div>`,
+      },
     ],
     invalid: [
       // R1: overflow-x-auto missing Y buffer
@@ -154,6 +192,72 @@ test('no-clipped-focus-ring (React JSX: R1~R6 + custom options)', () => {
         ],
         errors: [{ messageId: 'r4ClipComponentBuffer' }],
       },
+      // R3c: configured SheetBody still reports when explicit pt-0 overrides default top padding
+      {
+        code: `<SheetBody className="px-4 pt-0 pb-4"><Input /></SheetBody>`,
+        options: [{ paddedComponents: { SheetBody: { top: 4, right: 16, bottom: 16, left: 16 } } }],
+        errors: [{ messageId: 'r3SheetBodyTopPadding' }],
+      },
+      // R3c: explicit paddedComponents SheetBody: 0 is respected (not fallen back)
+      {
+        code: `<SheetBody><Input /></SheetBody>`,
+        options: [{ paddedComponents: { SheetBody: 0 } }],
+        errors: [{ messageId: 'r3SheetBodyTopPadding' }],
+      },
+      // R2: dynamic hidden={isHidden} is NOT skipped
+      {
+        code: `<div className="overflow-hidden"><input hidden={isHidden} /></div>`,
+        errors: [{ messageId: 'r2ClippedNoBorder' }],
+      },
+      // R2: ring-inset combined with outward ring-offset-2 still clips
+      {
+        code: `<div className="overflow-hidden"><button className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-offset-2">Row</button></div>`,
+        errors: [{ messageId: 'r2ClippedNoBorder' }],
+      },
+      // R2: focus-within:ring-2 only on ONE ternary branch does NOT exempt delegated child
+      {
+        code: `<div className={invalid ? 'overflow-hidden focus-within:ring-2' : 'overflow-hidden'}><Input className="focus-visible:ring-0" /></div>`,
+        errors: [{ messageId: 'r2ClippedNoBorder' }, { messageId: 'r5NoRingRemoval' }],
+      },
+      // R2: focus-within:ring-2 on outer box does NOT exempt non-delegated button whose own ring still clips
+      {
+        code: `<div className="overflow-hidden rounded-lg border focus-within:ring-2"><Button>Save</Button></div>`,
+        errors: [{ messageId: 'r2ClippedWithBorder' }],
+      },
+      // R2: focus-within:ring-2 on INNER wrapper inside overflow-hidden is itself clipped
+      {
+        code: `<div className="overflow-hidden"><div className="focus-within:ring-2"><Input className="focus-visible:ring-0" /></div></div>`,
+        errors: [{ messageId: 'r2ClippedNoBorder' }],
+      },
+      // R2: ternary duplicate overflow-hidden is deduplicated in error message
+      {
+        code: `<div className={invalid ? 'overflow-hidden border' : 'overflow-hidden border'}><Button>Save</Button></div>`,
+        errors: [
+          {
+            messageId: 'r2ClippedWithBorder',
+            data: { overflow: 'overflow-hidden', minBufferPx: '4', sides: 'top/right/bottom/left', minBuffer: '0' },
+          },
+        ],
+      },
+      // R2: absolute corner button with borderline top-0.5 (2px) reports R5 borderline
+      {
+        code: `<div className="relative overflow-hidden"><Button className="absolute top-0.5 right-1.5">X</Button></div>`,
+        errors: [{ messageId: 'r5BorderlineBuffer' }],
+      },
+      // R2: absolute button touching top-0 or stretched inset-x-0 is still caught
+      {
+        code: `<div className="relative overflow-hidden"><Button className="absolute top-0 right-1.5">X</Button></div>`,
+        errors: [{ messageId: 'r2ClippedNoBorder' }],
+      },
+      {
+        code: `<div className="relative overflow-hidden"><Button className="absolute inset-x-0 top-1.5">Bar</Button></div>`,
+        errors: [{ messageId: 'r2ClippedNoBorder' }],
+      },
+      // R2: absolute button inside overflow-hidden WITHOUT positioning context is still caught
+      {
+        code: `<div className="overflow-hidden"><Button className="absolute top-1.5 right-1.5">X</Button></div>`,
+        errors: [{ messageId: 'r2ClippedNoBorder' }],
+      },
     ],
   })
 })
@@ -172,6 +276,10 @@ test('no-clipped-focus-ring (Vue SFC: R1~R6)', () => {
       {
         filename: 'BorderOk.vue',
         code: `<template><div class="overflow-hidden rounded-lg border p-2"><el-button>Save</el-button></div></template>`,
+      },
+      {
+        filename: 'InsetAndHiddenOk.vue',
+        code: `<template><div class="relative overflow-hidden rounded-lg border"><input type="file" hidden /><button class="focus-visible:ring-2 focus-visible:ring-inset">Row</button><button class="absolute top-1.5 right-1.5">X</button></div></template>`,
       },
     ],
     invalid: [
